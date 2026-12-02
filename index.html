@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Darsliklar · AT-Servis group</title>
+  <title>Kutubxona · AT-Servis group</title>
   <meta name="description" content="Talabalar uchun darsliklar: qoraqalpoq, o'zbek, ingliz va rus tillarida." />
   <link rel="icon" href="logo.jpg" />
   <style>
@@ -156,7 +156,7 @@
       <button class="back" id="back" hidden aria-label="Orqaga">←</button>
       <img class="logo" id="logo" src="logo.jpg" alt="AT-Servis group" />
       <div class="titles">
-        <h1 id="title">Darsliklar</h1>
+        <h1 id="title">Kutubxona</h1>
         <p id="subtitle">Fanni tanlang</p>
       </div>
       <div class="brand">AT-Servis group</div>
@@ -344,7 +344,7 @@
       document.getElementById("subtitle").textContent = subtitle;
       back.hidden = !canGoBack;
       logo.hidden = canGoBack;
-      document.title = title === "Darsliklar" ? "Darsliklar · AT-Servis group" : title + " · Darsliklar";
+      document.title = title === "Kutubxona" ? "Kutubxona · AT-Servis group" : title + " · Kutubxona";
     }
 
     const spinner = () => { app.innerHTML = '<div class="spinner"></div>'; };
@@ -378,7 +378,7 @@
 
     // ------------------------------------------------ 1. Fanlar
     async function showSubjects() {
-      setHeader("Darsliklar", "Fanni tanlang", false);
+      setHeader("Kutubxona", "Fanni tanlang", false);
       const list = await getSubjects();
       const admin = isAdmin();
       if (!list.length && !admin) return message("📚", "Hali fan yo'q", "Admin hali fan qo'shmagan.");

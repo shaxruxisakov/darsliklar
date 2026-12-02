@@ -103,6 +103,51 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
     footer { text-align: center; color: var(--muted); font-size: 13px; padding: 0 16px 28px; }
+
+    /* Admin */
+    .admin-btn {
+      margin-left: 10px; border: 0; border-radius: 22px; padding: 10px 14px; cursor: pointer; flex: none;
+      background: rgba(255, 255, 255, .18); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap;
+    }
+    .admin-btn:hover { background: rgba(255, 255, 255, .28); }
+    .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+    .toolbar .search { margin: 0; flex: 1; min-width: 200px; }
+    .btn.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); }
+    .card-wrap { position: relative; }
+    .card-wrap .del {
+      position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0;
+      background: var(--bg); cursor: pointer; font-size: 15px; box-shadow: var(--shadow);
+    }
+    .form { max-width: 420px; margin: 20px auto; background: var(--surface); border-radius: 22px;
+            box-shadow: var(--shadow); padding: 28px 22px; }
+    .form h2 { margin: 0 0 6px; text-align: center; }
+    .form p { color: var(--muted); text-align: center; margin: 0 0 18px; font-size: 14px; }
+    .field { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line);
+             background: var(--bg); color: var(--ink); font-size: 16px; margin-bottom: 12px; }
+    .field:focus { outline: 2px solid var(--blue-500); border-color: transparent; }
+    .form .btn { width: 100%; padding: 14px; font-size: 16px; }
+    .err { color: var(--danger); font-size: 14px; margin: -4px 0 12px; min-height: 1em; }
+    .emojis { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .emojis button { width: 40px; height: 40px; border-radius: 50%; border: 0; font-size: 20px; cursor: pointer;
+                     background: transparent; }
+    .emojis button.on { background: var(--line); }
+
+    /* Oyna (dialog) */
+    .overlay { position: fixed; inset: 0; background: rgba(5, 12, 30, .55); display: grid; place-items: center;
+               padding: 16px; z-index: 10; }
+    .dialog { background: var(--surface); color: var(--ink); border-radius: 22px; padding: 22px; width: 100%;
+              max-width: 460px; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+    .dialog h3 { margin: 0 0 10px; font-size: 20px; }
+    .dialog .txt { color: var(--muted); line-height: 1.5; }
+    .dialog .hl { color: #e07b00; font-weight: 700; }
+    @media (prefers-color-scheme: dark) { .dialog .hl { color: #ffc857; } }
+    .dialog ul { max-height: 220px; overflow: auto; padding-left: 18px; color: var(--muted); font-size: 14px; }
+    .dialog .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+    .progress { height: 8px; background: var(--line); border-radius: 8px; overflow: hidden; margin-top: 10px; }
+    .progress div { height: 100%; width: 0; background: var(--blue-500); transition: width .2s; }
+    .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #14213d; color: #fff;
+             padding: 12px 18px; border-radius: 14px; font-size: 14px; z-index: 20; max-width: 90vw;
+             box-shadow: 0 10px 30px rgba(0, 0, 0, .3); white-space: pre-line; }
   </style>
 </head>
 <body>
@@ -115,6 +160,7 @@
         <p id="subtitle">Fanni tanlang</p>
       </div>
       <div class="brand">AT-Servis group</div>
+      <button class="admin-btn" id="adminBtn">🔒 Admin</button>
     </div>
   </header>
 
@@ -145,6 +191,149 @@
       const res = await fetch(SUPABASE_URL + path, { headers: { apikey: SUPABASE_KEY } });
       if (!res.ok) throw new Error("Server xatosi (" + res.status + ")");
       return res.json();
+    }
+
+    // ------------------------------------------------ Admin sessiyasi
+    // Sessiya brauzerda saqlanadi. Yozish huquqini server (RLS) tekshiradi: faqat admins ro'yxatidagilar yoza oladi.
+    const SKEY = "kutubxona_admin";
+    let session = null;
+    try { session = JSON.parse(localStorage.getItem(SKEY)); } catch (_) {}
+    const isAdmin = () => !!(session && session.refresh);
+    function saveSession(j) {
+      session = { access: j.access_token, refresh: j.refresh_token, email: j.user?.email || session?.email,
+                  expires: Date.now() + (j.expires_in || 3600) * 1000 };
+      try { localStorage.setItem(SKEY, JSON.stringify(session)); } catch (_) {}
+      updateAdminBtn();
+    }
+    function logout() {
+      session = null;
+      try { localStorage.removeItem(SKEY); } catch (_) {}
+      updateAdminBtn(); route();
+    }
+    async function authCall(path, body) {
+      const res = await fetch(SUPABASE_URL + path, {
+        method: "POST", headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { const e = new Error(j.error_description || j.msg || "Xato"); e.status = res.status; throw e; }
+      return j;
+    }
+    // Server tomonidagi tekshiruv: akkaunt admins ro'yxatidami?
+    async function checkAdmin(access) {
+      const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/is_admin", { method: "POST", body: "{}",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + access, "Content-Type": "application/json" } });
+      return r.ok && (await r.json()) === true;
+    }
+    async function login(email, password) {
+      let j;
+      try { j = await authCall("/auth/v1/token?grant_type=password", { email: email.trim(), password }); }
+      catch (e) { throw new Error(e.status === 400 ? "Email yoki parol noto'g'ri" : "Ulanib bo'lmadi, internetni tekshiring"); }
+      if (!await checkAdmin(j.access_token).catch(() => false))
+        throw new Error("Bu akkaunt admin emas. Admin huquqini Supabase'dagi admins ro'yxatiga qo'shish kerak.");
+      saveSession(j);
+    }
+    let refreshing = null;
+    async function token() {
+      if (!isAdmin()) throw Object.assign(new Error("Qaytadan kiring"), { status: 401 });
+      if (session.access && Date.now() < session.expires - 60000) return session.access;
+      refreshing ??= authCall("/auth/v1/token?grant_type=refresh_token", { refresh_token: session.refresh })
+        .then(saveSession)
+        .catch((e) => { if (e.status === 400 || e.status === 401) { logout(); throw new Error("Sessiya tugadi, qaytadan kiring"); } throw e; })
+        .finally(() => { refreshing = null; });
+      await refreshing;
+      return session.access;
+    }
+    // Admin uchun yozish so'rovlari
+    async function adminFetch(method, path, body, extra = {}) {
+      const res = await fetch(SUPABASE_URL + path, {
+        method, body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + await token(), "Content-Type": "application/json",
+                   Prefer: "return=minimal", ...extra } });
+      if (!res.ok) {
+        const t = await res.text();
+        if (res.status === 401 || res.status === 403 || /row-level security|Unauthorized/i.test(t))
+          throw new Error("Ruxsat yo'q: bu akkaunt admin emas yoki sessiya tugagan");
+        throw new Error("Server xatosi (" + res.status + ")");
+      }
+    }
+    const removeObjects = (paths) => paths.length ? adminFetch("DELETE", "/storage/v1/object/books", { prefixes: paths }) : null;
+
+    // Faylni Storage'ga yuklash (jarayon foizi bilan) va ro'yxatga yozish
+    async function uploadFile(file, subjectId, lang, onProgress) {
+      if (file.size > 50 * 1024 * 1024) throw new Error(`"${file.name}" juda katta. Maksimum 50 MB`);
+      const t = await token();
+      const e = ext(file.name).replace(/[^a-z0-9]/g, "").slice(0, 10);
+      const path = `${subjectId}/${lang}/${crypto.randomUUID()}${e ? "." + e : ""}`;
+      await new Promise((ok, fail) => {
+        const x = new XMLHttpRequest();
+        x.open("POST", `${SUPABASE_URL}/storage/v1/object/books/${path}`);
+        x.setRequestHeader("apikey", SUPABASE_KEY);
+        x.setRequestHeader("Authorization", "Bearer " + t);
+        x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+        x.setRequestHeader("x-upsert", "false");
+        x.upload.onprogress = (ev) => ev.lengthComputable && onProgress(ev.loaded / ev.total);
+        x.onload = () => x.status < 300 ? ok() : fail(new Error(
+          x.status === 401 || x.status === 403 || /row-level security|Unauthorized/i.test(x.responseText)
+            ? "Ruxsat yo'q: bu akkaunt admin emas" : `"${file.name}" yuklanmadi (${x.status})`));
+        x.onerror = () => fail(new Error("Yuklash uzildi. Internetni tekshiring"));
+        x.send(file);
+      });
+      try {
+        await adminFetch("POST", "/rest/v1/files", { subject_id: subjectId, lang, name: file.name, path, size: file.size });
+      } catch (err) { await removeObjects([path]).catch(() => {}); throw err; }
+    }
+
+    // Kichik yordamchilar: xabar va oyna
+    function toast(msg, ms = 3500) {
+      const d = document.createElement("div"); d.className = "toast"; d.textContent = msg;
+      document.body.appendChild(d); setTimeout(() => d.remove(), ms);
+    }
+    function dialog(html, buttons) {
+      return new Promise((resolve) => {
+        const o = document.createElement("div"); o.className = "overlay";
+        o.innerHTML = `<div class="dialog">${html}<div class="btns">${buttons.map((b, i) =>
+          `<button class="btn ${b.cls || ""}" data-i="${i}">${b.label}</button>`).join("")}</div></div>`;
+        o.onclick = (e) => {
+          const i = e.target.dataset?.i;
+          if (i !== undefined || e.target === o) { o.remove(); resolve(i === undefined ? null : buttons[i].value); }
+        };
+        document.body.appendChild(o);
+      });
+    }
+    const confirmBox = (title, html, okLabel, danger) => dialog(`<h3>${title}</h3><div class="txt">${html}</div>`,
+      [{ label: "Bekor qilish", cls: "ghost", value: false }, { label: okLabel, cls: danger ? "danger" : "", value: true }]);
+
+    function updateAdminBtn() {
+      document.getElementById("adminBtn").textContent = isAdmin() ? "👤 Admin" : "🔒 Admin";
+    }
+    document.getElementById("adminBtn").onclick = async () => {
+      if (!isAdmin()) { location.hash = "#/login"; return; }
+      const r = await dialog(`<h3>👤 Admin</h3><div class="txt">${esc(session.email || "")}<br><br>
+        Siz admin sifatida kirgansiz: fan va fayl qo'shishingiz, o'chirishingiz mumkin.</div>`,
+        [{ label: "Yopish", cls: "ghost", value: null }, { label: "Chiqish", cls: "danger", value: "out" }]);
+      if (r === "out") logout();
+    };
+    updateAdminBtn();
+    // Saqlangan sessiya hali ham admin ekanini tekshirish (admin huquqi olib tashlangan bo'lishi mumkin)
+    if (isAdmin()) token().then(checkAdmin).then((ok) => { if (!ok) { toast("Bu akkaunt admin emas, chiqildi"); logout(); } }).catch(() => {});
+
+    // ------------------------------------------------ Kirish sahifasi
+    function showLogin() {
+      setHeader("Admin kirishi", "Email va parolingizni kiriting", true);
+      app.innerHTML = `<form class="form" id="lf">
+        <h2>🔐</h2><p>Bu bo'lim faqat admin uchun. Boshqalar fanlar va fayllarni kirmasdan ko'ra oladi.</p>
+        <input class="field" id="em" type="email" placeholder="Email" autocomplete="username" required />
+        <input class="field" id="pw" type="password" placeholder="Parol" autocomplete="current-password" required />
+        <div class="err" id="er"></div>
+        <button class="btn" id="go">Kirish</button></form>`;
+      document.getElementById("lf").onsubmit = async (e) => {
+        e.preventDefault();
+        const go = document.getElementById("go"), er = document.getElementById("er");
+        go.disabled = true; go.textContent = "Kirilmoqda…"; er.textContent = "";
+        try {
+          await login(document.getElementById("em").value, document.getElementById("pw").value);
+          toast("✅ Admin sifatida kirdingiz"); location.hash = "#/";
+        } catch (err) { er.textContent = err.message; go.disabled = false; go.textContent = "Kirish"; }
+      };
     }
     const getSubjects = async () => subjectsCache ??= await api("/rest/v1/subjects?select=id,name,emoji&order=created_at");
     const getFiles = async (id) => filesCache[id] ??= await api(
@@ -191,19 +380,66 @@
     async function showSubjects() {
       setHeader("Darsliklar", "Fanni tanlang", false);
       const list = await getSubjects();
-      if (!list.length) return message("📚", "Hali fan yo'q", "Admin hali fan qo'shmagan.");
-      app.innerHTML = `<input class="search" id="q" type="search" placeholder="🔍  Fan qidirish…" />
+      const admin = isAdmin();
+      if (!list.length && !admin) return message("📚", "Hali fan yo'q", "Admin hali fan qo'shmagan.");
+      app.innerHTML = `<div class="toolbar"><input class="search" id="q" type="search" placeholder="🔍  Fan qidirish…" />
+        ${admin ? '<button class="btn" id="addS">+ Fan qo\'shish</button>' : ""}</div>
         <div class="grid" id="grid"></div>`;
       const grid = document.getElementById("grid");
       const draw = (q) => {
         const items = list.filter((s) => s.name.toLowerCase().includes(q.toLowerCase()));
-        grid.innerHTML = items.length ? items.map((s) => `
+        grid.innerHTML = items.length ? items.map((s) => `<div class="card-wrap">
           <a class="card" href="#/s/${encodeURIComponent(s.id)}">
             <div class="emoji">${esc(s.emoji || "📘")}</div><b>${esc(s.name)}</b>
-          </a>`).join("") : `<p class="state">Hech narsa topilmadi</p>`;
+          </a>${admin ? `<button class="del" data-id="${esc(s.id)}" title="Fanni o'chirish">🗑</button>` : ""}</div>`).join("")
+          : `<p class="state">${list.length ? "Hech narsa topilmadi" : "Hali fan yo'q. «+ Fan qo'shish» tugmasini bosing."}</p>`;
       };
       document.getElementById("q").oninput = (e) => draw(e.target.value);
       draw("");
+      if (!admin) return;
+      document.getElementById("addS").onclick = addSubjectDialog;
+      grid.onclick = async (e) => {
+        const id = e.target.dataset?.id; if (!id) return;
+        const s = list.find((x) => x.id === id);
+        if (!await confirmBox("Fanni o'chirish",
+          `<span class="hl">«${esc(s.name)}»</span> fani va undagi barcha fayllar hamma uchun o'chiriladi. Davom etasizmi?`, "O'chirish", true)) return;
+        try {
+          const files = await api("/rest/v1/files?subject_id=eq." + encodeURIComponent(id) + "&select=path");
+          for (let i = 0; i < files.length; i += 500) await removeObjects(files.slice(i, i + 500).map((f) => f.path));
+          await adminFetch("DELETE", "/rest/v1/subjects?id=eq." + encodeURIComponent(id));
+          toast(`"${s.name}" o'chirildi`); subjectsCache = null; delete filesCache[id]; route();
+        } catch (err) { toast("❌ " + err.message); }
+      };
+    }
+
+    async function addSubjectDialog() {
+      const choices = ["📘", "📐", "⚛️", "🧪", "🧬", "🏛️", "🌍", "💻", "📖", "🎨", "🎵", "⚽", "🗣️", "📊"];
+      let pick = choices[0];
+      const o = document.createElement("div"); o.className = "overlay";
+      o.innerHTML = `<form class="dialog" id="sf"><h3>Yangi fan</h3>
+        <input class="field" id="sn" placeholder="Fan nomi" required maxlength="80" />
+        <div class="emojis">${choices.map((c, i) => `<button type="button" class="${i ? "" : "on"}">${c}</button>`).join("")}</div>
+        <div class="err" id="se"></div>
+        <div class="btns"><button type="button" class="btn ghost" id="sc">Bekor qilish</button>
+        <button class="btn" id="sok">Qo'shish</button></div></form>`;
+      document.body.appendChild(o);
+      document.getElementById("sn").focus();
+      o.querySelector(".emojis").onclick = (e) => {
+        if (e.target.tagName !== "BUTTON") return;
+        o.querySelectorAll(".emojis button").forEach((b) => b.classList.remove("on"));
+        e.target.classList.add("on"); pick = e.target.textContent;
+      };
+      document.getElementById("sc").onclick = () => o.remove();
+      o.onclick = (e) => { if (e.target === o) o.remove(); };
+      document.getElementById("sf").onsubmit = async (e) => {
+        e.preventDefault();
+        const name = document.getElementById("sn").value.trim(); if (!name) return;
+        const ok = document.getElementById("sok"); ok.disabled = true;
+        try {
+          await adminFetch("POST", "/rest/v1/subjects", { name, emoji: pick });
+          o.remove(); toast(`✅ "${name}" qo'shildi`); subjectsCache = null; route();
+        } catch (err) { document.getElementById("se").textContent = err.message; ok.disabled = false; }
+      };
     }
 
     // ------------------------------------------------ 2. Tillar
@@ -228,8 +464,12 @@
       if (!subject || !lang) return message("🤔", "Topilmadi", "Bu bo'lim mavjud emas.");
       setHeader(subject.name + " · " + lang.badge, lang.title, true);
       const files = (await getFiles(id)).filter((f) => f.lang === code);
-      if (!files.length) return message("📂", "Hali fayl yo'q", "Bu bo'limga hali fayl qo'shilmagan.");
-      app.innerHTML = `<div class="list">${files.map((f) => {
+      const admin = isAdmin();
+      if (!files.length && !admin) return message("📂", "Hali fayl yo'q", "Bu bo'limga hali fayl qo'shilmagan.");
+      app.innerHTML = (admin ? `<div class="toolbar"><button class="btn" id="addF">+ Fayl qo'shish</button>
+          <input type="file" id="fi" multiple hidden />
+          <span style="color:var(--muted);font-size:14px">Bir yo'la bir nechta faylni tanlash mumkin</span></div>` : "")
+        + (files.length ? `<div class="list" id="fl">${files.map((f) => {
         const [label, color] = badge(ext(f.name));
         const dl = fileUrl(f) + "?download=" + encodeURIComponent(f.name);
         return `<div class="row file">
@@ -238,8 +478,65 @@
           <div class="actions">
             <a class="btn" href="${esc(viewUrl(f))}" target="_blank" rel="noopener">👁 Ko'rish</a>
             <a class="btn ghost" href="${esc(dl)}">⬇ Yuklab olish</a>
+            ${admin ? `<button class="btn danger" data-id="${esc(f.id)}">🗑</button>` : ""}
           </div></div>`;
-      }).join("")}</div>`;
+      }).join("")}</div>` : `<div class="state"><div class="big">📂</div><h2>Hali fayl yo'q</h2>
+          <p>Word, PowerPoint, PDF, Excel va boshqa fayllarni «+ Fayl qo'shish» tugmasi orqali kiriting.</p></div>`);
+      if (!admin) return;
+
+      const where = `${subject.name} · ${lang.title}`;
+      const input = document.getElementById("fi");
+      document.getElementById("addF").onclick = () => input.click();
+      input.onchange = async () => {
+        const picked = [...input.files]; input.value = "";
+        if (!picked.length) return;
+        const names = picked.slice(0, 30).map((f) => `<li>${esc(f.name)}</li>`).join("")
+          + (picked.length > 30 ? `<li>… va yana ${picked.length - 30} ta</li>` : "");
+        const ok = await confirmBox("📎 Faylni qo'shish",
+          `Rostdan ham ${picked.length > 1 ? picked.length + " ta faylni" : "shu faylni"} <span class="hl">«${esc(where)}»</span>
+           bo'limiga qo'shmoqchimisiz?<ul>${names}</ul>`, "Qo'shish");
+        if (ok) await uploadMany(picked, subject.id, code);
+      };
+      const fl = document.getElementById("fl");
+      if (fl) fl.onclick = async (e) => {
+        const fid = e.target.dataset?.id; if (!fid) return;
+        const f = files.find((x) => x.id === fid);
+        if (!await confirmBox("Faylni o'chirish", `"${esc(f.name)}" hamma uchun o'chirilsinmi?`, "O'chirish", true)) return;
+        try {
+          await removeObjects([f.path]);
+          await adminFetch("DELETE", "/rest/v1/files?id=eq." + encodeURIComponent(f.id));
+          toast("O'chirildi"); delete filesCache[id]; route();
+        } catch (err) { toast("❌ " + err.message); }
+      };
+    }
+
+    // Bir nechta faylni bir vaqtda 3 tadan yuklaydi; bittasi xato bo'lsa, qolganlari davom etadi
+    async function uploadMany(list, subjectId, lang) {
+      const o = document.createElement("div"); o.className = "overlay";
+      o.innerHTML = `<div class="dialog"><h3>⏳ Yuklanmoqda</h3><div class="txt" id="ut">0/${list.length} · 0%</div>
+        <div class="progress"><div id="ub"></div></div></div>`;
+      document.body.appendChild(o);
+      const prog = new Array(list.length).fill(0);
+      let done = 0; const failed = [];
+      const upd = () => {
+        const pct = Math.round(prog.reduce((a, b) => a + b, 0) / list.length * 100);
+        document.getElementById("ut").textContent = `${done}/${list.length} · ${pct}%`;
+        document.getElementById("ub").style.width = pct + "%";
+      };
+      let next = 0;
+      const worker = async () => {
+        while (next < list.length) {
+          const i = next++;
+          try { await uploadFile(list[i], subjectId, lang, (p) => { prog[i] = p; upd(); }); }
+          catch (err) { failed.push(err.message); }
+          prog[i] = 1; done++; upd();
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      o.remove();
+      const okN = list.length - failed.length;
+      toast(failed.length ? `✅ ${okN} ta yuklandi, ❌ ${failed.length} ta yuklanmadi\n${failed[0]}` : `✅ ${okN} ta fayl yuklandi`, 5000);
+      delete filesCache[subjectId]; route();
     }
 
     // ------------------------------------------------ Yo'naltirish (#/, #/s/ID, #/s/ID/til)
@@ -247,7 +544,8 @@
       const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
       spinner();
       try {
-        if (parts[0] === "s" && parts[2]) await showFiles(parts[1], parts[2]);
+        if (parts[0] === "login") isAdmin() ? (location.hash = "#/") : showLogin();
+        else if (parts[0] === "s" && parts[2]) await showFiles(parts[1], parts[2]);
         else if (parts[0] === "s" && parts[1]) await showLanguages(parts[1]);
         else await showSubjects();
       } catch (e) {
@@ -258,7 +556,7 @@
 
     back.onclick = () => {
       const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-      location.hash = parts.length >= 3 ? `#/s/${parts[1]}` : "#/";
+      location.hash = parts.length >= 3 && parts[0] === "s" ? `#/s/${parts[1]}` : "#/";
     };
     window.addEventListener("hashchange", route);
     route();
